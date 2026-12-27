@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "eternity_ring"
-version = "0.17.0"
+version = "0.17.1"
 name = "Eternity Ring"
 tagline = "Eternity rings with square, rectangular and oval stones"
 maintainer = "Walkyria Espitia"

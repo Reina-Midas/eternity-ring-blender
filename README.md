@@ -16,13 +16,13 @@ Free Blender add-on for eternity rings with **square, rectangular, oval and roun
 - **Weight:** choose a common metal or enter the density of your own material, for example white gold with palladium, stainless steel or resin
 - **My styles:** save up to three setups of your own; the ring size stays free
 - **Reset settings:** one click back to the starting values; ring size, stone, style and metal stay
-- **Warnings** instead of locked sliders: the panel tells you when metal gets too thin or a notch too shallow, and you decide
+- **Warnings** in red instead of locked sliders: the panel tells you when metal gets too thin or a notch too shallow, and you decide
 
 ![Six rings: different prongs, seats and stones](docs/variants.png)
 
 ## Installation
 
-1. Download `eternity_ring-0.17.0.zip` from the [latest release](https://github.com/Reina-Midas/eternity-ring-blender/releases). Do not unpack it.
+1. Download `eternity_ring-0.17.1.zip` from the [latest release](https://github.com/Reina-Midas/eternity-ring-blender/releases). Do not unpack it.
 2. Drag the zip into the Blender window and confirm. Or use **Edit → Preferences → Add-ons → ▾ → Install from Disk…**
 3. In the 3D view press **N** and open the **Eternity** tab.
 

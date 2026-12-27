@@ -9,7 +9,8 @@ a grid of cells is laid around the ring, some cells are filled with metal, and
 only their outer faces are kept. A Subdivision modifier rounds the result.
 """
 from dataclasses import dataclass
-from math import asin, atan, ceil, cos, floor, pi, radians, sin, sqrt, tan
+from itertools import product
+from math import asin, atan, ceil, copysign, cos, floor, pi, radians, sin, sqrt, tan
 
 RECTANGLE = "RECTANGLE"
 OVAL = "OVAL"
@@ -153,7 +154,8 @@ def _prongs(p, gap):
             centre = outer - half
             if p.style == CLASSIC:   # as far out as the notch allows, like on oval stones
                 reach = radius - p.corner_notch * p.prong_width
-                if reach > abs(gap) / 2:   # beside the stone the notch is always deep; it gets smaller outside the corner
+                # Beside the stone the notch is always deep; it gets smaller outside the corner.
+                if reach > abs(gap) / 2:
                     centre = max(centre, side + sqrt(reach ** 2 - (gap / 2) ** 2))
             centre = max(nearest, centre)
             v0, v1 = centre - half, centre + half
@@ -284,7 +286,8 @@ def layout(p):
     if p.style == CLASSIC and p.seat == NATURAL:
         band = seat = max(p.band_thickness, height - girdle - _contact(p, edge, rail_outer) + p.wave)
     return Layout(count, gap, inner + height, band, top, half, v0, v1,
-                  crown + girdle + pavilion, lift, rail_inner, rail_outer, edge, notch, bridge, scoop, seat, bottom, line)
+                  crown + girdle + pavilion, lift, rail_inner, rail_outer, edge, notch, bridge, scoop,
+                  seat, bottom, line)
 
 
 def total_width(p, ring):
@@ -320,6 +323,11 @@ def height_limit(p, ring):
 
 
 def warnings(p, ring):
+    """Everything the panel should point out. Nothing is forbidden; the user decides."""
+    return _stone_warnings(p, ring) + _prong_warnings(p, ring) + _seat_warnings(p, ring) + _band_warnings(p, ring)
+
+
+def _stone_warnings(p, ring):
     found = []
     if ring.gap < 0:
         found.append("The stones overlap. Use fewer or smaller stones.")
@@ -333,6 +341,11 @@ def warnings(p, ring):
         found.append(f"Stones raised {ring.lift:.2f} mm to keep the gap. Compare with one stone less.")
     if not 0.4 <= ring.stone_height / _short(p) <= 0.9:
         found.append("Unusual stone height. Please check the measurement.")
+    return found
+
+
+def _prong_warnings(p, ring):
+    found = []
     if _short(p) >= 4 and p.prong_width < 0.8:
         found.append("Stones from 4 mm need stronger prongs, 0.80 mm or more.")
     if p.prong_shape != V_SHAPE and ring.notch < 0.08:
@@ -341,19 +354,34 @@ def warnings(p, ring):
         found.append("Notches below 0.15 mm are too shallow for daily wear.")
     if p.shape == OVAL and p.prong_width - 2 * ring.notch < 0.25:
         found.append("Two notches leave less than 0.25 mm of metal in each prong.")
-    if p.style == CLASSIC and p.seat == BARS and ring.seat_top == p.band_thickness and ring.girdle_radius - p.inner_diameter / 2 > p.band_thickness + 0.4:
+    if p.shape == RECTANGLE and ring.v_outer - p.stone_across / 2 < 0.295:
+        # Two corners take nearly the whole width of a prong; the metal outside the stones has to hold it.
+        found.append("Less than 0.3 mm of metal is left outside the stones. The prongs may bend.")
+    return found
+
+
+def _seat_warnings(p, ring):
+    found = []
+    inner = p.inner_diameter / 2
+    bars_missing = p.style == CLASSIC and p.seat == BARS and ring.seat_top == p.band_thickness
+    if bars_missing and ring.girdle_radius - inner > p.band_thickness + 0.4:
         found.append("There is no room for the seat bars.")
     if p.style == GALLERY and min(ring.gallery_bottom - ring.base_top, p.gallery_rail) < 0.395:
         found.append("Rails or windows below 0.4 mm are hard to cast and polish.")
-    if p.culet_clearance < 0 and ring.girdle_radius + stone_parts(p)[0] - ring.stone_height < p.inner_diameter / 2:
+    if p.culet_clearance < 0 and ring.girdle_radius + stone_parts(p)[0] - ring.stone_height < inner:
         found.append("The tips of the stones reach into the finger.")
     if p.sink:
-        sector, inner = 2 * pi / ring.count, p.inner_diameter / 2
-        left = min(pavilion_height(p, ring, 0, ring.rail_edge), pavilion_height(p, ring, sector / 2 - ring.bridge_half / inner, 0))
-        if min(left, ring.base_top - p.wave) < 0.5:
+        at_rail = pavilion_height(p, ring, 0, ring.rail_edge)
+        at_bridge = pavilion_height(p, ring, pi / ring.count - ring.bridge_half / inner, 0)
+        if min(at_rail, at_bridge, ring.base_top - p.wave) < 0.5:
             found.append("Less than 0.5 mm of metal is left below the stones.")
     elif tip_height(p, ring) < 0.1 - 1e-6:
         found.append("The tips of the stones almost touch the finger.")
+    return found
+
+
+def _band_warnings(p, ring):
+    found = []
     if p.wave and ring.base_top - p.wave < 0.7:
         found.append("The wave leaves less than 0.7 mm of band.")
     if ring.prong_top > 3.8:
@@ -482,159 +510,250 @@ def _bite(p, ring, x, v):
     return (1 - size) * size / sqrt((x / a ** 2) ** 2 + (v / b ** 2) ** 2)
 
 
-def metal(p, ring=None):
-    """Vertices and quads of the metal cage."""
-    ring = ring or layout(p)
-    inner = p.inner_diameter / 2
-    sector = 2 * pi / ring.count
-    prong = atan(ring.prong_half / ring.girdle_radius)
-    soft_angle = p.softness / ring.girdle_radius
-    # A soft joint between prong and upper rail would grow into the stone.
-    joint = min(p.softness, 0.15) / ring.girdle_radius if p.style == GALLERY else soft_angle
+class _Cage:
+    """The grid of cells around the finger and the place of each of its points.
 
-    gallery = p.style == GALLERY
-    natural = p.style == CLASSIC and p.seat == NATURAL
-    fitted = natural or p.sink > 0   # the band is hollowed like the stones above it
-    # Four lines through each prong in both directions, see _shape_prong.
-    us = _lines([-prong, prong], soft_angle, 9) + _lines([prong, sector - prong], joint if gallery or not fitted else min(joint, 0.15 / ring.girdle_radius),
-                                                             MAX_STEP / 2.5 if gallery or fitted else MAX_STEP)[1:-1]
-    marks = sorted({round(v, 9) for v in (ring.v_inner, ring.v_outer, ring.rail_inner, ring.rail_outer)})
-    side = [marks[0]]
-    for a, b in zip(marks, marks[1:]):
-        side += _lines([a, b], p.softness, 9)[1:]
-    vs = [-v for v in reversed(side)] + _lines([-marks[0], marks[0]], p.softness, 0.6)[1:-1] + side
-    hs = _lines([0.0, ring.base_top], p.softness, 0.6)
-    levels = [ring.base_top] + ([ring.gallery_bottom] if gallery else []) + ([ring.seat_top] if ring.seat_top > ring.base_top else [])
-    if p.prong_shape == ROUND:
+    A cell is counted by i around the ring, j across the band and k outwards from the finger.
+    us, vs and hs hold the positions of the grid lines: us for one stone, from one prong to the next.
+    """
+
+    def __init__(self, p, ring):
+        self.p, self.ring = p, ring
+        self.inner = p.inner_diameter / 2
+        self.sector = 2 * pi / ring.count
+        self.prong = atan(ring.prong_half / ring.girdle_radius)
+        self.gallery = p.style == GALLERY
+        # The band is hollowed like the stones above it.
+        self.fitted = (p.style == CLASSIC and p.seat == NATURAL) or p.sink > 0
+        # Middle and half depth of a prong across the band, and the height of its rounded foot.
+        self.middle = (ring.v_inner + ring.v_outer) / 2
+        self.depth = (ring.v_outer - ring.v_inner) / 2
+        self.foot = min(PRONG_FOOT, (ring.prong_top - ring.base_top) / 3)
+
+        self.us = self._lines_around()
+        self.edges = sorted({round(v, 9) for v in (ring.v_inner, ring.v_outer, ring.rail_inner, ring.rail_outer)})
+        self.vs = self._lines_across()
+        self.hs = self._lines_outwards()
+        self.mark, self.pushes = 0.0, {}
+        if p.marks:
+            self._add_marks()
+        self.nu, self.nv, self.nh = len(self.us), len(self.vs) - 1, len(self.hs) - 1
+        self.total = self.nu * ring.count
+        self.ends = self.us[1:] + [self.sector - self.prong]
+
+    # Grid lines
+
+    def _lines_around(self):
+        """Four lines through each prong, see _shape_prong, and finer ones where the metal follows a stone."""
+        p, radius = self.p, self.ring.girdle_radius
+        joint = p.softness / radius
+        # A soft joint between prong and upper rail would grow into the stone.
+        if self.gallery:
+            joint = min(p.softness, 0.15) / radius
+        elif self.fitted:
+            joint = min(joint, 0.15 / radius)
+        step = MAX_STEP / 2.5 if self.gallery or self.fitted else MAX_STEP
+        at_prong = _lines([-self.prong, self.prong], p.softness / radius, 9)
+        return at_prong + _lines([self.prong, self.sector - self.prong], joint, step)[1:-1]
+
+    def _lines_across(self):
+        softness, edges = self.p.softness, self.edges
+        side = [edges[0]]
+        for a, b in zip(edges, edges[1:]):
+            side += _lines([a, b], softness, 9)[1:]
+        return [-v for v in reversed(side)] + _lines([-edges[0], edges[0]], softness, 0.6)[1:-1] + side
+
+    def _lines_outwards(self):
+        p, ring = self.p, self.ring
+        levels = [ring.base_top]
+        if self.gallery:
+            levels.append(ring.gallery_bottom)
+        if ring.seat_top > ring.base_top:
+            levels.append(ring.seat_top)
+        lines = _lines([0.0, ring.base_top], p.softness, 0.6)
+        if p.prong_shape != ROUND:
+            return lines + _lines(levels + [ring.prong_top], min(p.softness, 0.12), 0.2)[1:]
         end = p.prong_width / 2
         start = ring.prong_top - end
-        hs += _lines(levels + [start], 0.12, 0.2)[1:]
-        hs += [start + end * sin(DOME * i / 3) for i in (1, 2, 3)]
-    else:
-        hs += _lines(levels + [ring.prong_top], min(p.softness, 0.12), 0.2)[1:]
-    mark, mark_push, bites = 0.0, 0.0, {}
-    if p.marks:
+        dome = [start + end * sin(DOME * i / 3) for i in (1, 2, 3)]
+        return lines + _lines(levels + [start], 0.12, 0.2)[1:] + dome
+
+    # Setting marks
+
+    def _add_marks(self):
+        """Lines for the grooves, and how far each point of a prong is pushed towards its axis."""
+        p, ring, top = self.p, self.ring, self.hs[-1]
         _, girdle, _ = stone_parts(p)
         mark = round(ring.seat_line[1] + girdle / 2, 9)   # the girdles meet the prong here
         low, high = max(mark - MARK_HALF, ring.seat_top + 0.02), mark + MARK_HALF
-        last = hs[-1]
-        if mark > ring.seat_top + 0.02 and high < last - 0.02:
-            hs = [h for h in hs if h <= ring.seat_top + 1e-9 or h < low - 0.04 or h > high + 0.04 or h == last]
-            hs = sorted(set(hs) | {mark, high} | ({low} if low < mark - 0.02 else set()))
-            mark_push = MARK_GAIN[p.prong_shape] * min(p.mark_depth, 0.9 * ring.notch)
-        else:
-            mark = 0.0
-    nu, nv, nh = len(us), len(vs) - 1, len(hs) - 1
-    total = nu * ring.count
-    ends = us[1:] + [sector - prong]
+        if mark <= ring.seat_top + 0.02 or high >= top - 0.02:
+            return   # no room for a groove
+        kept = {h for h in self.hs if h <= ring.seat_top + 1e-9 or h < low - 0.04 or h > high + 0.04 or h == top}
+        if low < mark - 0.02:
+            kept.add(low)
+        self.hs = sorted(kept | {mark, high})
+        self.mark = mark
 
-    outermost = max(ring.v_outer, ring.rail_outer)
-    middle, depth = (ring.v_inner + ring.v_outer) / 2, (ring.v_outer - ring.v_inner) / 2
-    foot = min(PRONG_FOOT, (ring.prong_top - ring.base_top) / 3)
+        bites = self._bites()
+        deepest = max(bites.values(), default=0) or 1.0
+        groove = MARK_GAIN[p.prong_shape] * min(p.mark_depth, 0.9 * ring.notch)
+        # The outer half of each bite stays, so the marks of two neighbours do not meet.
+        self.pushes = {key: groove * max(0.0, 2 * bite / deepest - 1) for key, bite in bites.items()}
 
-    def filled(i, j, k):
-        if not (0 <= j < nv and 0 <= k < nh):
+    def _bites(self):
+        """For each point around a prong: how deep it lies inside the outline of the next stone."""
+        ring, found = self.ring, {}
+        for u in (u for u in self.us if abs(u) <= self.prong + 1e-9):
+            for v in (v for v in self.vs if ring.v_inner - 1e-6 < v < ring.v_outer + 1e-6):
+                x, y = u / self.prong, (v - self.middle) / self.depth
+                if max(abs(x), abs(y)) > 0.999:   # on the surface
+                    along, across, _ = _shape_prong(self.p, ring, x, y, self.mark)
+                    found[u, v] = max(0.0, _bite(self.p, ring, along, across))
+        return found
+
+    # Cells
+
+    def filled(self, i, j, k):
+        """Whether this cell is metal."""
+        if not (0 <= j < self.nv and 0 <= k < self.nh):
             return False
-        at_prong = (us[i % nu] + ends[i % nu]) / 2 < prong
-        v = abs(vs[j] + vs[j + 1]) / 2
-        if (hs[k] + hs[k + 1]) / 2 < ring.base_top:
-            return (at_prong and v < outermost) or ring.rail_inner < v < ring.rail_outer   # bridges between the stones, rails on both sides
-        if ring.gallery_bottom < (hs[k] + hs[k + 1]) / 2 < ring.seat_top:
-            if at_prong and v < ring.v_inner:
-                return True   # seat bars
-            if gallery and v > ring.v_inner:
-                return True   # upper rail
-        return at_prong and ring.v_inner < v < ring.v_outer      # prongs
+        ring = self.ring
+        at_prong = (self.us[i % self.nu] + self.ends[i % self.nu]) / 2 < self.prong
+        v = abs(self.vs[j] + self.vs[j + 1]) / 2
+        h = (self.hs[k] + self.hs[k + 1]) / 2
+        if h < ring.base_top:
+            bridge = at_prong and v < max(ring.v_outer, ring.rail_outer)
+            return bridge or ring.rail_inner < v < ring.rail_outer
+        if ring.gallery_bottom < h < ring.seat_top:
+            seat_bar = at_prong and v < ring.v_inner
+            upper_rail = self.gallery and v > ring.v_inner
+            if seat_bar or upper_rail:
+                return True
+        return at_prong and ring.v_inner < v < ring.v_outer
 
-    if mark:
-        # Only the points inside the outline of a stone move, the deepest ones by the whole depth.
-        for u in (u for u in us if abs(u) <= prong + 1e-9):
-            for v in (v for v in vs if ring.v_inner - 1e-6 < v < ring.v_outer + 1e-6):
-                place = u / prong, (v - middle) / depth
-                if max(map(abs, place)) > 0.999:
-                    x, y, _ = _shape_prong(p, ring, *place, mark)
-                    bites[u, v] = max(0.0, _bite(p, ring, x, y))
-    # The outer half of each bite stays, so the marks of two neighbours do not meet.
-    deepest = max(bites.values(), default=0) or 1.0
-    bites = {key: max(0.0, 2 * bite / deepest - 1) for key, bite in bites.items()}
+    # Points: each method returns the position along the ring, outwards and across the band
 
+    def point(self, i, j, k):
+        """Final place of a grid point, in mm."""
+        ring = self.ring
+        u, h = self.us[i % self.nu], self.hs[k]
+        offset, v = self._shift(u, self.vs[j])
+        if self.gallery and offset > self.prong + 1e-6:
+            along, out, v = self._gallery_point(offset, v, h)
+        elif h <= ring.base_top + 1e-9:
+            along, out, v = self._band_point(offset, v, h)
+        elif abs(v) < ring.v_inner - 1e-6:
+            along, out = self._seat_bar_point(u, h)
+        else:   # only prongs reach above the band
+            along, out, v = self._prong_point(offset, v, h)
+        turn = (i // self.nu) * self.sector
+        return along * cos(turn) + out * sin(turn), v, out * cos(turn) - along * sin(turn)
+
+    def _shift(self, u, v):
+        """Make the bridges slimmer than the prongs, and give the rails their own inner edge."""
+        ring = self.ring
+        if u <= self.prong and abs(v) < self.edges[0] - 1e-6:
+            return u * (ring.bridge_half / ring.prong_half), v
+        beside_prong = u > self.prong + 1e-6 and ring.v_inner - 1e-6 < abs(v) < ring.v_outer
+        if beside_prong and ring.rail_edge > ring.rail_inner:
+            stretch = (ring.v_outer - ring.rail_edge) / (ring.v_outer - ring.v_inner)
+            return u, copysign(ring.v_outer - (ring.v_outer - abs(v)) * stretch, v)
+        return u, v
+
+    def _gallery_point(self, offset, v, h):
+        """Both rails of the open gallery follow the stone between two prongs."""
+        h, v = _gallery(self.p, self.ring, offset - self.sector / 2, v, h)
+        radius = self.inner + h
+        return radius * sin(offset), radius * cos(offset), v
+
+    def _seat_bar_point(self, u, h):
+        """The sides of a seat bar have the slope of the stones, so both rest on a surface."""
+        start, level, widening = self.ring.seat_line
+        half = min(self.ring.bridge_half, start + (level - h) * widening)
+        return u / self.prong * half, self.inner + h
+
+    def _prong_point(self, offset, v, h):
+        """The prong, growing out of the band with a rounded foot."""
+        p, middle = self.p, self.middle
+        radius = self.inner + h
+        along, out = radius * sin(offset), radius * cos(offset)
+        x, y, z = _shape_prong(p, self.ring, offset / self.prong, (abs(v) - middle) / self.depth, h)
+        if h == self.mark:
+            push = self.pushes.get((offset, abs(v)), 0) / max(1e-6, sqrt(x ** 2 + (y - middle) ** 2))
+            x, y = x * (1 - push), y - (y - middle) * push
+        blend = min(1.0, (h - self.ring.base_top) / self.foot)
+        if self.gallery and p.prong_shape == ROUND and abs(v) > middle:
+            blend = 1.0   # this half of the wire runs down to the finger
+        along += (x - along) * blend
+        out += (self.inner + z - out) * blend
+        return along, out, v + (copysign(y, v) - v) * blend
+
+    def _band_point(self, offset, v, h):
+        """The band or the lower rail, with the wave and the hollows below the stones."""
+        p, ring = self.p, self.ring
+        radius = self.inner + h
+        along, out = radius * sin(offset), radius * cos(offset)
+        beside_prong = offset > self.prong + 1e-6
+        if beside_prong and h > 0:
+            out -= self._hollow(offset, v) * h / ring.base_top
+            along = out * tan(offset)
+        if not beside_prong and ring.v_inner - 1e-6 < abs(v) < ring.v_outer + 1e-6:   # below a prong
+            if self.gallery and p.prong_shape == ROUND and abs(v) > self.middle:
+                # The outer half of the wire runs down to the finger.
+                place = offset / self.prong, (abs(v) - self.middle) / self.depth
+                along, across, _ = _shape_prong(p, ring, *place, h)
+                return along, sqrt(radius ** 2 - along ** 2), copysign(across, v)
+        elif self.fitted and h > 0:
+            # The band is hollowed exactly like the lower side of the stone above it.
+            fit = pavilion_height(p, ring, self.sector / 2 - abs(offset), v)
+            wave = (radius - out / cos(offset)) * ring.base_top / h
+            out = (self.inner + h * min(ring.base_top - wave, fit) / ring.base_top) * cos(offset)
+            along = out * tan(offset)
+        return along, out, v
+
+    def _hollow(self, offset, v):
+        """How much lower the top of the band is between two prongs, like a milled seat."""
+        p, ring = self.p, self.ring
+        free = self.sector - 2 * self.prong
+        if self.fitted:   # a fine grid shows every line, so the wave is one round curve
+            return p.wave * sin(pi * (offset - self.prong) / free) ** WAVE_ROUND
+        near = min(1.0, min(offset - self.prong, self.sector - self.prong - offset) / (0.3 * free))
+        near = near * near * (3 - 2 * near)
+        # The seat for the stone is cut into the inner edge only; the outside stays round.
+        inside = min(1.0, max(0.0, (ring.rail_outer - abs(v)) / (ring.rail_outer - ring.rail_edge)))
+        return (ring.scoop * inside + p.wave) * near
+
+
+# The six sides of a cell: the neighbour on that side and the corners of the face between them.
+SIDES = (
+    ((1, 0, 0), ((1, 0, 0), (1, 0, 1), (1, 1, 1), (1, 1, 0))),
+    ((-1, 0, 0), ((0, 0, 0), (0, 1, 0), (0, 1, 1), (0, 0, 1))),
+    ((0, 1, 0), ((0, 1, 0), (1, 1, 0), (1, 1, 1), (0, 1, 1))),
+    ((0, -1, 0), ((0, 0, 0), (0, 0, 1), (1, 0, 1), (1, 0, 0))),
+    ((0, 0, 1), ((0, 0, 1), (0, 1, 1), (1, 1, 1), (1, 0, 1))),
+    ((0, 0, -1), ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0))),
+)
+
+
+def metal(p, ring=None):
+    """Vertices and quads of the metal cage: the outer faces of all filled cells."""
+    cage = _Cage(p, ring or layout(p))
     verts, index, faces = [], {}, []
+
     def vertex(i, j, k):
-        key = (i % total, j, k)
+        key = (i % cage.total, j, k)
         if key not in index:
-            offset, v, h = us[key[0] % nu], vs[j], hs[k]
-            radius = inner + h
-            if offset <= prong and abs(v) < marks[0] - 1e-6:
-                offset *= ring.bridge_half / ring.prong_half
-            elif offset > prong + 1e-6 and ring.v_inner - 1e-6 < abs(v) < ring.v_outer and ring.rail_edge > ring.rail_inner:
-                v *= (ring.v_outer - (ring.v_outer - abs(v)) * (ring.v_outer - ring.rail_edge)
-                      / (ring.v_outer - ring.v_inner)) / abs(v)
-            along, out = radius * sin(offset), radius * cos(offset)
-            if gallery and offset > prong + 1e-6:
-                h, v = _gallery(p, ring, offset - sector / 2, v, h)
-                along, out = (inner + h) * sin(offset), (inner + h) * cos(offset)
-            elif h > ring.base_top + 1e-9 and abs(v) < ring.v_inner - 1e-6:
-                # Seat bar: its sides have the slope of the stones, so both rest on a surface.
-                start, level, widening = ring.seat_line
-                along = us[key[0] % nu] / prong * min(ring.bridge_half, start + (level - h) * widening)
-                out = radius
-            elif h > ring.base_top + 1e-9:   # only prongs reach above the band
-                x, y, z = _shape_prong(p, ring, offset / prong, (abs(v) - middle) / depth, h)
-                if h == mark:
-                    push = mark_push * bites.get((offset, abs(v)), 0) / max(1e-6, sqrt(x ** 2 + (y - middle) ** 2))
-                    x, y = x * (1 - push), y - (y - middle) * push
-                blend = min(1.0, (h - ring.base_top) / foot)
-                if gallery and p.prong_shape == ROUND and abs(v) > middle:
-                    blend = 1.0
-                along += (x - along) * blend
-                out += (inner + z - out) * blend
-                v += ((y if v > 0 else -y) - v) * blend
-            elif offset > prong + 1e-6 and h > 0:   # hollow below the stone, like a milled seat
-                near = min(offset - prong, sector - prong - offset) / (0.3 * (sector - 2 * prong))
-                near = min(1.0, near)
-                # The seat for the stone is cut into the inner edge only; the outside stays round.
-                inside = min(1.0, max(0.0, (ring.rail_outer - abs(v)) / (ring.rail_outer - ring.rail_edge)))
-                near = near * near * (3 - 2 * near)
-                if fitted:   # a fine grid shows every line, so the wave is one round curve
-                    near = sin(pi * (offset - prong) / (sector - 2 * prong)) ** WAVE_ROUND
-                out -= ((0 if fitted else ring.scoop * inside) + p.wave) * near * h / ring.base_top
-                along = out * tan(offset)
-            if h <= ring.base_top + 1e-9:
-                footprint = offset <= prong + 1e-6 and ring.v_inner - 1e-6 < abs(v) < ring.v_outer + 1e-6
-                if fitted and h > 0 and not footprint and not (gallery and offset > prong + 1e-6):
-                    # The band is hollowed exactly like the lower side of the stone above it.
-                    fit = pavilion_height(p, ring, sector / 2 - abs(offset), v)
-                    depth_here = (radius - out / cos(offset)) * ring.base_top / h   # the wave
-                    level = ring.base_top - depth_here
-                    out = (inner + h * min(level, fit) / ring.base_top) * cos(offset)
-                    along = out * tan(offset)
-                if gallery and p.prong_shape == ROUND and footprint and abs(v) > middle:
-                    # The outer half of the wire runs down to the finger.
-                    along, across, _ = _shape_prong(p, ring, offset / prong, (abs(v) - middle) / depth, h)
-                    v = across if v > 0 else -across
-                    out = sqrt(radius ** 2 - along ** 2)
-            turn = (key[0] // nu) * sector
             index[key] = len(verts)
-            verts.append((along * cos(turn) + out * sin(turn), v, out * cos(turn) - along * sin(turn)))
+            verts.append(cage.point(*key))
         return index[key]
 
-    corners = (
-        ((1, 0, 0), ((1, 0, 0), (1, 0, 1), (1, 1, 1), (1, 1, 0))),
-        ((-1, 0, 0), ((0, 0, 0), (0, 1, 0), (0, 1, 1), (0, 0, 1))),
-        ((0, 1, 0), ((0, 1, 0), (1, 1, 0), (1, 1, 1), (0, 1, 1))),
-        ((0, -1, 0), ((0, 0, 0), (0, 0, 1), (1, 0, 1), (1, 0, 0))),
-        ((0, 0, 1), ((0, 0, 1), (0, 1, 1), (1, 1, 1), (1, 0, 1))),
-        ((0, 0, -1), ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0))),
-    )
-    for i in range(total):
-        for j in range(nv):
-            for k in range(nh):
-                if not filled(i, j, k):
-                    continue
-                for (di, dj, dk), quad in corners:
-                    if not filled(i + di, j + dj, k + dk):
-                        # Reversed, because (u, v, h) is left-handed: faces must point outwards.
-                        faces.append(tuple(vertex(i + a, j + b, k + c) for a, b, c in reversed(quad)))
+    for i, j, k in product(range(cage.total), range(cage.nv), range(cage.nh)):
+        if not cage.filled(i, j, k):
+            continue
+        for (di, dj, dk), corners in SIDES:
+            if not cage.filled(i + di, j + dj, k + dk):
+                # Reversed, because (u, v, h) is left-handed: faces must point outwards.
+                faces.append(tuple(vertex(i + a, j + b, k + c) for a, b, c in reversed(corners)))
     return verts, faces
 
 
