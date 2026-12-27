@@ -20,6 +20,8 @@ Free Blender add-on for eternity rings with **square, rectangular, oval and roun
 
 ![Six rings: different prongs, seats and stones](docs/variants.png)
 
+![Yellow gold eternity ring with rectangular step-cut stones and V prongs](docs/yellow-gold.png)
+
 ## Installation
 
 1. Download `eternity_ring-0.17.1.zip` from the [latest release](https://github.com/Reina-Midas/eternity-ring-blender/releases). Do not unpack it.
@@ -41,6 +43,12 @@ Made for Blender 4.2 or newer, tested with Blender 5.3 on Linux. No internet con
 |---|---|
 | ![Ring with stones in the viewport](docs/ready-to-render.png) | ![Metal only, with longer prongs and setting marks](docs/ready-to-print.png) |
 | Finished prongs, stones visible | **Longer for setting** and **Setting marks** switched on |
+
+### Warnings
+
+The panel shows in red what could cause trouble. Nothing is locked: you decide.
+
+<img src="docs/warnings.png" width="351" alt="Four red warnings in the panel: small gap, little metal outside the stones, thin band, soft fine gold">
 
 ### Useful to know
 
