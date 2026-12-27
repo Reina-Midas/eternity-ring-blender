@@ -64,6 +64,10 @@ The stones are simple models for planning and rendering. The add-on brings basic
 
 **Before you cast:** the add-on checks the mesh, not whether a design is strong enough. Please make a test print, and talk to your caster and stone setter first.
 
+## What this add-on is, and what it is not
+
+It makes one kind of ring and tries to do that one well: from the stone and the ring size to the prongs, with help for the stone setter. If you need a complete toolbox for all kinds of jewellery, have a look at [JewelCraft](https://github.com/mrachinskiy/jewelcraft).
+
 ## How the mesh is built
 
 The ring is not joined from parts. A grid of cells is laid around the finger, some cells are filled with metal, and only their outer faces become the mesh. The result is always one closed cage made of quads, and Blender's Subdivision modifier rounds it. There are no Booleans: even the setting marks are part of the same mesh.
