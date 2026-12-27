@@ -1,0 +1,13 @@
+schema_version = "1.0.0"
+id = "eternity_ring"
+version = "0.17.0"
+name = "Eternity Ring"
+tagline = "Eternity rings with square, rectangular and oval stones"
+maintainer = "Walkyria Espitia"
+type = "add-on"
+tags = ["Add Mesh", "Modeling"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Export the ring as STL, save your styles"

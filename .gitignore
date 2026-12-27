@@ -1,0 +1,8 @@
+__pycache__/
+# Working files, not part of the add-on. The zip is attached to the release.
+/IMGs-to-get-better/
+/dist/
+/preview*.png
+*.webp
+*.blend
+*.blend1
